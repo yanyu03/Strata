@@ -3096,9 +3096,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // -4.2% / +11.0%, so it only helps a card that streams most experts).
         const float route_prior = g_route_prior();
         static const int bb_protect = [] { const char* v = std::getenv("STRATA_BACKBONE_PROTECT"); return v ? std::atoi(v) : 0; }();
+        static const int bb_split_layer = [] { const char* v = std::getenv("STRATA_BACKBONE_SPLIT_LAYER"); return v ? std::atoi(v) : 999; }();
         static const float fringe_tau = [] { const char* v = std::getenv("STRATA_FRINGE_DROP_TAU"); return v ? (float) std::atof(v) : 0.0f; }();
+        const int eff_bb = (l >= bb_split_layer && bb_protect > 1) ? 1 : bb_protect;
         if ((route_prior > 0.0f || fringe_tau > 0.0f) && hits_.d_res != nullptr && ((NE == 512 && K == 10) || (NE == 256 && (K == 8 || K == 6))))
-            route_prior_topk(logits_ + tb * NE, hits_.d_res + l * g.n_expert, route_prior, ids_ + tb * K, w_ + tb * K, (int) NE, (int) K, n, cs, bb_protect, fringe_tau);
+            route_prior_topk(logits_ + tb * NE, hits_.d_res + l * g.n_expert, route_prior, ids_ + tb * K, w_ + tb * K, (int) NE, (int) K, n, cs, eff_bb, fringe_tau);
         if (route_resident_cfg().margin > 0.0f && NE == 512 && K == 10 && hits_.d_res != nullptr) {
             // STRATA_ROUTE_RESIDENT: after the router, before the plan/doorbell read ids_/w_ (opt-in, changes the output)
             try {

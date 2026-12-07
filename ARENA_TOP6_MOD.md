@@ -20,6 +20,7 @@
    - Generalized `route_prior_k_tpl<NE, KU>` to support `256 x 8` and `256 x 6` in addition to `512 x 10`.
    - Added 3-tier **Backbone-Protect + Workhorse-Arena + Fringe-Trim** routing inside one warp-level CUDA kernel:
      - `STRATA_BACKBONE_PROTECT=B` (default `0`): Top-`B` ranks are chosen strictly by unbiased router logits (protecting core semantic backbone).
+     - `STRATA_BACKBONE_SPLIT_LAYER=L` (default `999`): Layers `< L` keep full `B` backbone protection while deeper redundant layers `>= L` relax to Top-1 backbone protection.
      - `STRATA_ROUTE_PRIOR=lambda` (default `0.0`): Remaining ranks give VRAM-resident experts a `+lambda` selection bonus (cache-conditional routing, arXiv:2412.00099); non-resident specialists still enter Top-6 on-demand whenever their unbiased logit beats resident candidates by `> lambda`. Weights remain unbiased Softmax re-normalized over the picked experts.
      - `STRATA_FRINGE_DROP_TAU=tau` (default `0.0`): Non-resident tail ranks (`>= B`) with normalized weight `< tau` are folded into `id[0]` with `w = 0.0` and remaining weights re-normalized, avoiding slow CPU/PCIe cold fetches.
 
@@ -45,6 +46,7 @@ cmake --build build-q4-k6-sm89 --target strata -j 16
 | Custom `Top-6` + `Prior=0.5` | `2.82` | `0.60` | `71.07 tok/s` | `+24.9%` |
 | Custom `Top-6` + `BB=2, Prior=1.2, Tau=0.08` (256-tok Python) | `1.45–1.82` | `0.21–0.28` | `80.49 tok/s` | `+41.5%` |
 | Custom `Top-6` + `BB=2, Prior=1.2, Tau=0.08` (1,024-tok Vue 3) | `1.72` | `0.26` | `83.77 tok/s` | `+47.2%` |
+| Custom `Top-6` + `BB=2/SplitL20, Prior=1.2, Tau=0.08` + CN/EN 64K 4-bit MTP Head (1,024-tok Vue 3) | `1.17` | `0.22` | `114.05 tok/s` | `+100.4%` |
 
 ## Three Claims Most Likely to Be Overturned (L8 External Review)
 
