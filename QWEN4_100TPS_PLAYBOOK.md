@@ -1,5 +1,7 @@
 # Qwen4-35B-A3B on 8 GB VRAM + 32 GB RAM: 100 tok/s Production Tuning Playbook & Methodology
 
+> Language: **English** | [简体中文](./QWEN4_100TPS_PLAYBOOK.zh-CN.md)
+
 > **Report Metadata (L5)**
 > - **Date**: 2026-12-07
 > - **Hardware & OS**: Windows 11 Laptop — AMD Ryzen 9 7945HX (16C/32T, 2 CCDs), 32 GB DDR5-5600, NVIDIA RTX 4060 Laptop GPU (8 GB VRAM, `sm_89`), NVMe SSD (`3.4 GB/s` seq read)
