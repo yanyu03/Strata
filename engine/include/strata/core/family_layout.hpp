@@ -50,6 +50,7 @@ inline bool geometry_from_gguf(const strata::GgufFile& meta, ModelGeometry& g, i
     num("expert_count", g.n_expert);
     top_k = 10;
     num("expert_used_count", top_k);
+    if (top_k > kCompiledGeometry.n_expert_used) top_k = kCompiledGeometry.n_expert_used;
     g.n_expert_used = top_k;
     num("expert_feed_forward_length", g.n_ff);
     num("expert_shared_feed_forward_length", g.n_ff_shexp);

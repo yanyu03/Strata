@@ -11,5 +11,7 @@ namespace strata::kernels {
 /// (softmax over the 512 unbiased logits) renormalised over the 10 picked, as the native router does.
 void route_prior_top10(const float* logits, const int32_t* res_layer, float lambda, int32_t* ids, float* weights,
                        int n_tok, void* stream);
+void route_prior_topk(const float* logits, const int32_t* res_layer, float lambda, int32_t* ids, float* weights,
+                      int n_expert, int k, int n_tok, void* stream, int backbone = 0, float fringe_tau = 0.0f);
 
 }  // namespace strata::kernels

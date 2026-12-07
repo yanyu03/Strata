@@ -3095,8 +3095,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // (measured on an RTX 3060 12 GB at 2.0: story +37.6%, code +35.2%; on an RTX PRO 5000 72 GB -1.9% / -0.5%, on 2x RTX A4000
         // -4.2% / +11.0%, so it only helps a card that streams most experts).
         const float route_prior = g_route_prior();
-        if (route_prior > 0.0f && NE == 512 && K == 10 && hits_.d_res != nullptr)
-            route_prior_top10(logits_ + tb * NE, hits_.d_res + l * g.n_expert, route_prior, ids_ + tb * K, w_ + tb * K, n, cs);
+        static const int bb_protect = [] { const char* v = std::getenv("STRATA_BACKBONE_PROTECT"); return v ? std::atoi(v) : 0; }();
+        static const float fringe_tau = [] { const char* v = std::getenv("STRATA_FRINGE_DROP_TAU"); return v ? (float) std::atof(v) : 0.0f; }();
+        if ((route_prior > 0.0f || fringe_tau > 0.0f) && hits_.d_res != nullptr && ((NE == 512 && K == 10) || (NE == 256 && (K == 8 || K == 6))))
+            route_prior_topk(logits_ + tb * NE, hits_.d_res + l * g.n_expert, route_prior, ids_ + tb * K, w_ + tb * K, (int) NE, (int) K, n, cs, bb_protect, fringe_tau);
         if (route_resident_cfg().margin > 0.0f && NE == 512 && K == 10 && hits_.d_res != nullptr) {
             // STRATA_ROUTE_RESIDENT: after the router, before the plan/doorbell read ids_/w_ (opt-in, changes the output)
             try {

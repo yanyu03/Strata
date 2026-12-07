@@ -957,6 +957,8 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
         return p + "ssm.inner_size = " + std::to_string(g.ssm_value_dim) + ", but ssm.state_size x ssm.time_step_rank = " +
                std::to_string(g.ssm_state_size * g.ssm_v_heads) + ": the GDN kernels take square heads";
     g.ssm_conv_channels = 2 * g.ssm_state_size * g.ssm_k_heads + g.ssm_value_dim;
+    if (g.n_expert_used > core::kCompiledGeometry.n_expert_used)
+        g.n_expert_used = core::kCompiledGeometry.n_expert_used;
     if (g.n_expert_used > g.n_expert || g.n_expert_used > 64)
         return p + "expert_used_count = " + std::to_string(g.n_expert_used) + ", the router takes 1.." +
                std::to_string(std::min<int64_t>(g.n_expert, 64)) + " of " + std::to_string(g.n_expert) + " experts";
