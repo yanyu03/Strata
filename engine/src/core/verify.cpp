@@ -3059,8 +3059,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) w_router->data, logits_ + tb * NE, NE, N,
                                           NE, n, cs);
 #ifdef STRATA_Q4_OPT
-                if (NE == 256) {   // qwen4-opt: top-8 on the logits; with every expert resident the plan rides in the same launch
-                    if (ar_on() && K == 8 && n <= 8 && !rs_on_ && hits_.d_res != nullptr && route_and_plan_256x8_supported()) {
+                if (NE == 256 || NE == 224 || NE == 192) {   // qwen4-opt: top-k on the logits; with every expert resident the plan rides in the same launch
+                    if (NE == 256 && ar_on() && K == 8 && n <= 8 && !rs_on_ && hits_.d_res != nullptr && route_and_plan_256x8_supported()) {
                         route_and_plan_256x8(logits_ + tb * NE, ids_ + tb * K, w_ + tb * K, n,
                                              hits_.d_res + l * g.n_expert, hits_.cache_base, slot_off_d_,
                                              (long long) hits_.blob, plan_ + (size_t) grp * (size_t) (plan_i32_ + 16),
@@ -3099,7 +3099,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         static const int bb_split_layer = [] { const char* v = std::getenv("STRATA_BACKBONE_SPLIT_LAYER"); return v ? std::atoi(v) : 999; }();
         static const float fringe_tau = [] { const char* v = std::getenv("STRATA_FRINGE_DROP_TAU"); return v ? (float) std::atof(v) : 0.0f; }();
         const int eff_bb = (l >= bb_split_layer && bb_protect > 1) ? 1 : bb_protect;
-        if ((route_prior > 0.0f || fringe_tau > 0.0f) && hits_.d_res != nullptr && ((NE == 512 && K == 10) || (NE == 256 && (K == 8 || K == 6))))
+        if ((route_prior > 0.0f || fringe_tau > 0.0f) && hits_.d_res != nullptr && ((NE == 512 && K == 10) || ((NE == 256 || NE == 224 || NE == 192) && (K == 8 || K == 6))))
             route_prior_topk(logits_ + tb * NE, hits_.d_res + l * g.n_expert, route_prior, ids_ + tb * K, w_ + tb * K, (int) NE, (int) K, n, cs, eff_bb, fringe_tau);
         if (route_resident_cfg().margin > 0.0f && NE == 512 && K == 10 && hits_.d_res != nullptr) {
             // STRATA_ROUTE_RESIDENT: after the router, before the plan/doorbell read ids_/w_ (opt-in, changes the output)

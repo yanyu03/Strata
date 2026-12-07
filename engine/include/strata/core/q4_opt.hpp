@@ -19,6 +19,6 @@ constexpr bool q4_opt_enabled() { return false; }
 #endif
 
 /// the 256 experts / top-8 router shape of Qwen4-35B-A3B (the fused router and plan kernels exist for this shape only)
-inline bool q4_router_fast(long long n_expert, long long k) { return q4_opt_enabled() && n_expert == 256 && k == 8; }
+inline bool q4_router_fast(long long n_expert, long long k) { return q4_opt_enabled() && (n_expert == 256 || n_expert == 224 || n_expert == 192) && (k == 8 || k == 6); }
 
 }  // namespace strata::core

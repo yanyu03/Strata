@@ -15,8 +15,14 @@ inline constexpr ModelGeometry kCompiledGeometry = [] {
     g.ssm_conv_channels = 2 * g.ssm_state_size * g.ssm_k_heads + g.ssm_state_size * g.ssm_v_heads;
     g.ssm_value_dim = g.ssm_state_size * g.ssm_v_heads;
     g.hc_lr = 256;
-    g.n_expert = 256;
-    g.n_expert_used = 6;
+#ifndef STRATA_Q4_N_EXPERT
+#define STRATA_Q4_N_EXPERT 256
+#endif
+    g.n_expert = STRATA_Q4_N_EXPERT;
+#ifndef STRATA_Q4_N_EXPERT_USED
+#define STRATA_Q4_N_EXPERT_USED 6
+#endif
+    g.n_expert_used = STRATA_Q4_N_EXPERT_USED;
     g.n_ff = 512;
     g.n_ff_shexp = 512;
     // Qwen4-35B-A3B ships its single MTP layer inside the model file as blk.40 (nextn_predict_layers=1).

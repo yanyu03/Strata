@@ -373,6 +373,7 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         native_experts_ = shared->native_experts_;
         expert_layout_ = shared->expert_layout_;
         expert_blob_bytes_ = shared->expert_blob_bytes_;
+        mtp_n_expert_ = shared->mtp_n_expert_;
         tensors_ = shared->tensors_;
         owns_weights_ = false;
         owns_draft_head_ = false;
@@ -413,6 +414,7 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         native_experts_ = false;
         expert_layout_ = strata::kernels::NativeExpertLayout{};
         expert_blob_bytes_ = strata::kernels::cpu::BLOB;
+        mtp_n_expert_ = g.n_expert;
         if (std::ifstream em(rt_dir + "/experts.txt"); em) {
             std::string fmt;
             int gu_type = -1, d_type = -1;
@@ -433,10 +435,11 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
                 else if (k == "blob_bytes") is >> f_blob;
             }
             if (fmt == "native") {
-                if ((f_ne > 0 && f_ne != g.n_expert) || (f_embd > 0 && f_embd != g.n_embd) || (f_ff > 0 && f_ff != g.n_ff)) {
+                if ((f_ne > 0 && f_ne != g.n_expert && (f_ne % 32 != 0)) || (f_embd > 0 && f_embd != g.n_embd) || (f_ff > 0 && f_ff != g.n_ff)) {
                     err = "mtp: experts.txt geometry does not match the model";
                     return false;
                 }
+                if (f_ne > 0) mtp_n_expert_ = f_ne;
                 if (!strata::kernels::native_expert_supported(gu_type, d_type, g.n_embd, g.n_ff)) {
                     err = "mtp: unsupported native expert format (gu_type=" + std::to_string(gu_type) +
                           ", d_type=" + std::to_string(d_type) + ")";
@@ -455,7 +458,7 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
                 return false;
             }
         }
-        const uint64_t bytes = (uint64_t) g.n_expert * expert_blob_bytes_;
+        const uint64_t bytes = (uint64_t) mtp_n_expert_ * expert_blob_bytes_;
         uint64_t actual_bytes = 0;
         if (!file_size_bytes(rt_dir + "/experts.bin", actual_bytes)) { err = "mtp: cannot open experts.bin"; return false; }
         if (actual_bytes != bytes) {
@@ -572,7 +575,7 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         kcur_ = b.take<float>(T * NKV * HD); vcur_ = b.take<float>(T * NKV * HD);
         attn_ = b.take<float>(T * NH * HD); attn32_ = b.take<float>(T * NH * HD);
         attn_scratch_ = b.take<float>((uint64_t) attn_scratch_floats_);   // the full layer runs one row at a time
-        logits_ = b.take<float>(T * (uint64_t) g.n_expert); w_ = b.take<float>(T * K); ids_ = b.take<int32_t>(T * K);
+        logits_ = b.take<float>(T * (uint64_t) mtp_n_expert_); w_ = b.take<float>(T * K); ids_ = b.take<int32_t>(T * K);
         shared_ = b.take<float>(T * N); parts_ = b.take<float>(T * K * N); y_ = b.take<float>(T * N);
         sample_ = b.take<float>(T * N);
         {
@@ -676,7 +679,7 @@ bool MtpDrafter::load(const std::string& rt_dir, const ModelGeometry& g, Session
         std::fprintf(stderr, "strata mtp: shared draft weights, %.0f MiB of private state and buffers\n",
                      (double) vram_ / 1048576.0);
     } else {
-        const double exp_bytes_d = (double) g.n_expert * (double) expert_blob_bytes_;
+        const double exp_bytes_d = (double) mtp_n_expert_ * (double) expert_blob_bytes_;
         const std::string fmt_desc = native_experts_
             ? std::string("native ") + mtp_ggml_type_name(expert_layout_.gu_type) + "/" + mtp_ggml_type_name(expert_layout_.d_type)
             : std::string("Q2_0 S2");
@@ -725,7 +728,7 @@ void MtpDrafter::record_top2(int j) {
 // ---- the prompt room (see the header): the 512 experts leave the device while a prompt is read, and come back
 uint64_t MtpDrafter::experts_bytes() const {
     if (!owns_weights_ || g_ == nullptr || experts_ == nullptr) return 0;   // a shared drafter's experts are the owner's
-    return (uint64_t) g_->n_expert * expert_blob_bytes_;
+    return (uint64_t) (mtp_n_expert_ > 0 ? mtp_n_expert_ : g_->n_expert) * expert_blob_bytes_;
 }
 
 bool MtpDrafter::experts_lend(std::string& err) {
@@ -1420,21 +1423,22 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
         }
         // #783 PR-c (stuchapin909): a multi-token window routes in two launches (one router GEMV reading the weight once,
         // one top-10 over all rows - each row bitwise the single-token call) and combines in one
-        if (T > 1 && native_router_enabled() && g.n_expert == 512 && K == 10) {
-            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, g.n_expert, (int) N, (int) g.n_expert, T, cs);
+        const int64_t mne = mtp_n_expert_ > 0 ? mtp_n_expert_ : g.n_expert;
+        if (T > 1 && native_router_enabled() && mne == 512 && K == 10) {
+            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, mne, (int) N, (int) mne, T, cs);
             native_router_top10_multi(logits_, ids_, w_, T, cs);
         }
-#ifdef STRATA_Q4_OPT   // qwen4-opt: the q4_lite 256 x 8 router, one launch for the window (T >= 1)
-        else if (native_router_enabled() && strata::core::q4_router_fast(g.n_expert, K)) {
-            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, g.n_expert, (int) N, (int) g.n_expert, T, cs);
-            native_router_topk_logits(logits_, ids_, w_, T, cs);
+#ifdef STRATA_Q4_OPT   // qwen4-opt: the q4_lite 256/224/192 x K router, one launch for the window (T >= 1)
+        else if (native_router_enabled() && strata::core::q4_router_fast(mne, K)) {
+            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, mne, (int) N, (int) mne, T, cs);
+            native_router_topk_logits_ne(logits_, ids_, w_, (int) mne, T, cs);
         }
 #endif
         else {
         for (int t = 0; t < T; ++t) {
-            bf16_gemv_fp32_mmvf(mixed_ + t * N, bf16("mlp.gate.weight"), logits_ + t * g.n_expert, (int) N, (int) g.n_expert, cs);
-            if (native_router_enabled() && g.n_expert == 512 && K == 10) native_router_top10(logits_ + t * g.n_expert, ids_ + t * K, w_ + t * K, cs);
-            else router_top10(logits_ + t * g.n_expert, 1, (int) g.n_expert, (int) K, ids_ + t * K, w_ + t * K, cs);
+            bf16_gemv_fp32_mmvf(mixed_ + t * N, bf16("mlp.gate.weight"), logits_ + t * mne, (int) N, (int) mne, cs);
+            if (native_router_enabled() && mne == 512 && K == 10) native_router_top10(logits_ + t * mne, ids_ + t * K, w_ + t * K, cs);
+            else router_top10(logits_ + t * mne, 1, (int) mne, (int) K, ids_ + t * K, w_ + t * K, cs);
         }
         }
         if (rr_res_ != nullptr && rr_margin_ > 0.0f && g.n_expert == 512 && K == 10) {
@@ -2572,23 +2576,24 @@ bool MtpDrafter::record_rest_slots(int T, int32_t* step_d, const int32_t* pos_d,
                 return false;
             }
         }
-        if (T > 1 && native_router_enabled() && g.n_expert == 512 && K == 10) {
-            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, g.n_expert, (int) N, (int) g.n_expert, T, cs);
+        const int64_t mne = mtp_n_expert_ > 0 ? mtp_n_expert_ : g.n_expert;
+        if (T > 1 && native_router_enabled() && mne == 512 && K == 10) {
+            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, mne, (int) N, (int) mne, T, cs);
             native_router_top10_multi(logits_, ids_, w_, T, cs);
         }
 #ifdef STRATA_Q4_OPT   // qwen4-opt: as in record_rest
-        else if (native_router_enabled() && strata::core::q4_router_fast(g.n_expert, K)) {
-            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, g.n_expert, (int) N, (int) g.n_expert, T, cs);
-            native_router_topk_logits(logits_, ids_, w_, T, cs);
+        else if (native_router_enabled() && strata::core::q4_router_fast(mne, K)) {
+            bf16_gemv_fp32_mmvf_multi(mixed_, N, bf16("mlp.gate.weight"), logits_, mne, (int) N, (int) mne, T, cs);
+            native_router_topk_logits_ne(logits_, ids_, w_, (int) mne, T, cs);
         }
 #endif
         else {
             for (int t = 0; t < T; ++t) {
-                bf16_gemv_fp32_mmvf(mixed_ + t * N, bf16("mlp.gate.weight"), logits_ + t * g.n_expert, (int) N, (int) g.n_expert, cs);
-                if (native_router_enabled() && g.n_expert == 512 && K == 10)
-                    native_router_top10(logits_ + t * g.n_expert, ids_ + t * K, w_ + t * K, cs);
+                bf16_gemv_fp32_mmvf(mixed_ + t * N, bf16("mlp.gate.weight"), logits_ + t * mne, (int) N, (int) mne, cs);
+                if (native_router_enabled() && mne == 512 && K == 10)
+                    native_router_top10(logits_ + t * mne, ids_ + t * K, w_ + t * K, cs);
                 else
-                    router_top10(logits_ + t * g.n_expert, 1, (int) g.n_expert, (int) K, ids_ + t * K, w_ + t * K, cs);
+                    router_top10(logits_ + t * mne, 1, (int) mne, (int) K, ids_ + t * K, w_ + t * K, cs);
             }
         }
         moe_group_resident(ids_, (int) (T * K), (int) K, experts_, (int64_t) strata::kernels::cpu::BLOB, grp_ptr_,

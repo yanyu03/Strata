@@ -170,6 +170,14 @@ void route_prior_topk(const float* logits, const int32_t* res_layer, float lambd
         route_prior_k_tpl<256, 8><<<n_tok, 32, 0, (cudaStream_t) stream>>>(logits, res_layer, lambda, ids, weights, backbone, fringe_tau);
     } else if (n_expert == 256 && k == 6) {
         route_prior_k_tpl<256, 6><<<n_tok, 32, 0, (cudaStream_t) stream>>>(logits, res_layer, lambda, ids, weights, backbone, fringe_tau);
+    } else if (n_expert == 224 && k == 8) {
+        route_prior_k_tpl<224, 8><<<n_tok, 32, 0, (cudaStream_t) stream>>>(logits, res_layer, lambda, ids, weights, backbone, fringe_tau);
+    } else if (n_expert == 224 && k == 6) {
+        route_prior_k_tpl<224, 6><<<n_tok, 32, 0, (cudaStream_t) stream>>>(logits, res_layer, lambda, ids, weights, backbone, fringe_tau);
+    } else if (n_expert == 192 && k == 8) {
+        route_prior_k_tpl<192, 8><<<n_tok, 32, 0, (cudaStream_t) stream>>>(logits, res_layer, lambda, ids, weights, backbone, fringe_tau);
+    } else if (n_expert == 192 && k == 6) {
+        route_prior_k_tpl<192, 6><<<n_tok, 32, 0, (cudaStream_t) stream>>>(logits, res_layer, lambda, ids, weights, backbone, fringe_tau);
     }
 }
 
